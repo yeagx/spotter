@@ -56,6 +56,7 @@ No account, no server, no ads. Everything lives on your phone and works in a bas
 - A rest timer between sets, and a full-screen countdown between exercises (+15 s or skip). Both lengths can be set in Profile, or follow each exercise's rest from the plan.
 - When rest ends with the phone locked or in a pocket, a short sound and two buzzes tell you (or just the buzz, or nothing).
 - The next set sits on the lock screen while you train, with when rest ends. Log set ticks it without unlocking. On iPhone it's a Live Activity (lock screen and Dynamic Island) with a live rest countdown.
+- Phone in the locker? Spotter on a **Wear OS watch** runs the whole session on its own: every set type, the crown to change the numbers, rest that buzzes with the screen off, plates and notes, heart rate, an Ongoing Activity on the watch face and a Today tile. It syncs when your phone is near again, and a session can move between phone and watch mid-workout without a set ever counting twice.
 - Any set can be removed from today's session, ticked or not; the plan stays as it is.
 - Machine taken? Do another exercise from today's session first, or swap in a different one, for this session only.
 - On barbell lifts, the plates for each side are worked out for the set you're on. Tap to change the bar.
@@ -124,6 +125,10 @@ Spotter isn't on the App Store yet. Each release has an unsigned `Spotter-vX.Y.Z
 4. If iPhone says the developer isn't trusted: Settings → General → VPN & Device Management → your Apple ID → Trust. If it asks for Developer Mode: Settings → Privacy & Security → Developer Mode → On, then restart.
 
 With a free Apple ID the app needs refreshing every 7 days; AltStore and SideStore can do it automatically. For updates, add Spotter's source once (`https://spotter-eg.vercel.app/altstore.json`, or the links on the website): AltStore or SideStore then offers each new version and updates in place, keeping your data.
+
+**Wear OS watch** (Wear OS 3 or later: Galaxy Watch 4 and newer, Pixel Watch)
+
+Each release also has `Spotter-wear-vX.Y.Z.apk`. A phone can't push an app onto a watch by itself, so it goes on once over Wi-Fi: turn on Wireless debugging on the watch (Developer options), then install the file with [Wear Installer 2](https://play.google.com/store/apps/details?id=com.freaks.app.wearinstaller) on your phone, or from a computer with `adb pair`, `adb connect` and `adb install`. Step by step on the [website](https://spotter-eg.vercel.app/#wear). Open Spotter on the phone once with the watch nearby and your plan is on it.
 
 Everything works on both platforms; where iOS draws a line (music controls, Focus mode, installing updates), Spotter does the closest thing iOS allows. [PLATFORM-PARITY.md](PLATFORM-PARITY.md) has the details.
 
@@ -194,9 +199,11 @@ src/
   widgets/        Home screen widgets: their data, Android's layouts, and ios/ (the iPhone
                   widgets and the workout's Live Activity)
   theme.ts        Every colour, size and type style, from design/tokens.json
-modules/          spotter-media: the local native module (music controls, Do Not Disturb)
+modules/          Local native modules: spotter-media (music controls, Do Not Disturb) and
+                  spotter-wear (the Wear OS Data Layer: snapshot out, watch sessions in)
+wear/             The Wear OS watch app (Kotlin, Compose for Wear OS); docs/wear-os.md
 patches/          patch-package fixes to dependencies, applied on every install
-.github/          The workflow that builds the iPhone IPA
+.github/          The workflows that build the iPhone IPA and the Wear OS APK
 assets/           Icons, the logo and the 134 exercises' demo frames
 design/           Brand book, tokens, mockups, logo
 scripts/          Exercise import and brand-asset generation
@@ -216,6 +223,8 @@ gh release create vX.Y.Z Spotter-vX.Y.Z.apk --title "Spotter vX.Y.Z" --notes "..
 ```
 
 The tag also starts the **iOS IPA** workflow (`.github/workflows/ios-ipa.yml`): it builds an unsigned `Spotter-vX.Y.Z.ipa` on a macOS runner, writes each target's entitlements into it (so AltStore, SideStore and Sideloadly grant the App Group and HealthKit), and attaches it to the same release, waiting for the release if the tag came first. Run by hand from the Actions tab, it's a test build: the IPA is kept as the run's artifact and no release changes (tick *attach* to attach it).
+
+The tag starts the **Wear OS APK** workflow too (`.github/workflows/wear-apk.yml`): it tests and builds `wear/`, signs it with the phone app's key (EAS's keystore, kept in four repository secrets; see [docs/wear-os.md](docs/wear-os.md)) so the two can talk, and attaches `Spotter-wear-vX.Y.Z.apk` to the release.
 
 Every feature ships on Android and iPhone together; [PLATFORM-PARITY.md](PLATFORM-PARITY.md) is updated in the same commit.
 

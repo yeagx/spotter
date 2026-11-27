@@ -171,3 +171,47 @@ rm spotter.jks spotter.jks.b64
 
 Test builds without these secrets use the debug key: they run, but won't talk to the
 release phone app.
+
+## Testing
+
+### Wear OS emulator paired with your phone
+
+1. Install **Android Studio** (it brings the SDK, `adb` and the emulator).
+2. **Device Manager → + → Wear OS → Wear OS Large Round** (API 35 or 36). Start it.
+3. Phone on USB with USB debugging on, the **Wear OS** app from the Play Store installed.
+   In Device Manager, on the emulator: **⋮ → Pair Wearable**, pick your phone, follow it.
+4. Phone: install Spotter **v1.9.0** (the release APK, signed by EAS).
+5. Watch: it must have the **same key**. Download it once (`npx eas-cli credentials -p android`
+   → Keystore → Download), then:
+   ```sh
+   cd wear
+   SPOTTER_KEYSTORE=/path/spotter.jks SPOTTER_KEYSTORE_PASSWORD=… SPOTTER_KEY_ALIAS=… SPOTTER_KEY_PASSWORD=… \
+     ./gradlew :app:assembleRelease
+   adb -s emulator-5554 install -r app/build/outputs/apk/release/app-release.apk
+   ```
+   (Or take `Spotter-wear-v1.9.0.apk` from the release.)
+6. Open Spotter on the phone with the emulator paired: Profile → Watch says it's
+   connected; tap **Send your plan to the watch now**.
+7. The emulator has no real heart sensor. Fake one:
+   `adb -s emulator-5554 shell am broadcast -a "whs.USE_SYNTHETIC_PROVIDERS" com.google.android.wearable.healthservices`
+   then `… -a "whs.synthetic.user.START_WALKING" …`. The crown is **Extended controls → Rotary input**.
+8. "Phone far away": an emulator talks to the phone over the USB link, so unplug the phone
+   (or turn off its Wi-Fi and Bluetooth). Log a session on the watch, plug back in, and it
+   appears on the phone.
+
+### Real watch, quick checklist
+
+- [ ] Profile → Watch on the phone names the watch; Send your plan works.
+- [ ] Watch Today shows today's day (or Rest day / the still-open day), Start plays "locked in.".
+- [ ] Phone in a bag, Bluetooth off: a whole session on the watch. Crown changes weight in 2.5 kg
+      (5 lb) steps, ✓ logs, rest counts down and buzzes twice with the screen off, +15 s and Skip work.
+- [ ] A reps-only, a timed (plank) and a cardio exercise all log the right numbers.
+- [ ] Notes show under the name; "plates" on a barbell lift shows each side, tap cycles the bar.
+- [ ] Add set, remove the last set, swap an exercise, untick a set: all show on the phone later.
+- [ ] Swipe back mid-session: the watch face shows the Ongoing Activity; Today offers Resume.
+- [ ] Tile "Today's session" shows the day and starts it.
+- [ ] Finish: "good session." with minutes, sets, avg bpm. Bluetooth on: the session shows on the
+      phone with the same sets, best lifts and new bests, the month recap, widgets; a backup includes it.
+- [ ] Start on the phone, then Continue here on the watch: the phone shows "On your watch".
+      Continue here on the phone: the watch says "Continued on your phone." No set appears twice.
+- [ ] Profile → Watch → Save to Health Connect on: the watch session and its heart rate are in Health Connect.
