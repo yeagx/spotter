@@ -69,7 +69,8 @@ kotlin {
 }
 
 dependencies {
-  val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+  // Compose 1.10, the line Wear Compose 1.7 is built on (newer needs compileSdk 37.1).
+  val composeBom = platform("androidx.compose:compose-bom:2026.03.00")
   implementation(composeBom)
   implementation("androidx.compose.ui:ui")
   implementation("androidx.compose.ui:ui-tooling-preview")

@@ -39,10 +39,11 @@ Onboarding, plan and day editing, exercise library and picker, custom exercises 
 | 17 | **Rest alerts blocked → open Settings** | Opens app settings. | Opens Spotter in Settings. | Works | — |
 | 18 | **Exact alarms, notification channels, blocked permissions** | Needed for on-time alerts. | Not a thing on iOS. | n/a | — |
 | 19 | **Music waves that follow the song** | The strip's three bars follow the real sound (bass, mids, treble) through `Visualizer` on the output mix, in `modules/spotter-media`. Needs Record audio (shown as Microphone in Settings; `plugins/withLiveWaves.js` keeps expo-image-picker from stripping it), asked once with the reason when the player is first opened (or Profile → Make the waves follow the music); without it, a loop. | **Apple doesn't allow** any app to read another app's sound, Apple Music included. The bars keep the loop that follows play and pause. | Partial (Apple's limit) | Nothing iOS allows. |
+| 20 | **Wear OS watch app** (a whole session on the watch with the phone away; sync later; Ongoing Activity, Tile, heart rate → Health Connect) | `wear/` (Kotlin, Compose for Wear OS, same package and signing key) talks to the phone through the Data Layer (`modules/spotter-wear`, `src/lib/wear.ts`, merge rules in `src/db/wearSync.ts`, plan in `docs/wear-os.md`). Watch APK built by `.github/workflows/wear-apk.yml`. | Nothing yet. The phone side does nothing on iPhone (the module is Android only). | Missing (Apple Watch later) | An Apple Watch app: a watchOS target added by a config plugin, WatchConnectivity for the same snapshot and ops, and the same merge rules (`wearSync.ts` is shared). Sideloading a watch app with a free Apple ID needs testing first. |
 
 ## Things to know about sideloading
 
-They decide what's possible for #1, #4, #7, #8, #9:
+They decide what's possible for #1, #4, #7, #8, #9, #20:
 
 - Each extension is one more App ID. A free Apple ID gets 10 new App IDs a week and 3 sideloaded apps. Widgets and the Live Activity share **one** extension to keep this to two App IDs (app + extension).
 - App Groups (widgets), HealthKit, Time Sensitive and Apple Music permission are entitlements that must survive re-signing. AltStore, SideStore and Sideloadly handle these for free accounts, but each one is confirmed on the friend's iPhone before moving on.
