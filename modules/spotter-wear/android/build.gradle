@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.yeager.spotter'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.spotterwear"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // The Wearable Data Layer: how the phone and the Spotter watch app talk.
+  implementation 'com.google.android.gms:play-services-wearable:19.0.0'
+}

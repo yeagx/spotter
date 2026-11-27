@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -9,14 +10,19 @@ import { SlantBar } from '@/components/Slant';
 import { formatClock } from '@/lib/dates';
 import { haptic } from '@/lib/haptics';
 import { rise } from '@/lib/motion';
+import { wearSupported } from '@/lib/wear';
 import { useLive, useWorkoutOpen } from '@/state/liveSession';
+import { useSessionDevice } from '@/state/wearOwner';
 import { colors, radius, size, space, type } from '@/theme';
 
 // A session left running: its day, the rest countdown (or the session clock), and a way
 // back to the same set. Sits above the tab bar and at the foot of pushed screens.
 export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
+  const db = useSQLiteContext();
   const live = useLive();
   const workoutOpen = useWorkoutOpen();
+  // A session running on the watch says so instead of counting here.
+  const onWatch = useSessionDevice(db, wearSupported ? live?.id : null) === 'watch';
   const [now, setNow] = useState(Date.now());
   const shown = Boolean(live && !workoutOpen);
 
@@ -27,7 +33,7 @@ export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
   }, [shown]);
 
   if (!live || !shown) return null;
-  const resting = live.restEndsAt !== null && live.restEndsAt > now;
+  const resting = !onWatch && live.restEndsAt !== null && live.restEndsAt > now;
 
   return (
     <Animated.View entering={rise()} style={style}>
@@ -46,7 +52,11 @@ export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
             {live.dayName}
           </Text>
           <Text style={[styles.clock, resting && styles.rest]} numberOfLines={1}>
-            {resting ? `rest ${formatClock(live.restEndsAt! - now)}` : formatClock(now - live.startedAt)}
+            {onWatch
+              ? 'on your watch'
+              : resting
+                ? `rest ${formatClock(live.restEndsAt! - now)}`
+                : formatClock(now - live.startedAt)}
           </Text>
         </View>
         <Text style={styles.resume}>Resume</Text>

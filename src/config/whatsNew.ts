@@ -10,6 +10,23 @@ export type WhatsNewEntry = { version: string; items: WhatsNewItem[] };
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '1.9.0',
+    items: [
+      {
+        title: 'Spotter on your watch',
+        line: 'Leave your phone in the locker. Spotter on a Wear OS watch runs the whole session, with rest buzzes and heart rate, and syncs when you’re back.',
+      },
+      {
+        title: 'Continue anywhere',
+        line: 'Start on the phone and carry on from the watch, or the other way round. Nothing logs twice and nothing gets lost.',
+      },
+      {
+        title: 'Heart rate, kept',
+        line: 'Sessions from the watch show your average and top heart rate, and can go to Health Connect. Profile → Watch.',
+      },
+    ],
+  },
+  {
     version: '1.8.0',
     items: [
       {

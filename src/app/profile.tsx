@@ -13,6 +13,7 @@ import { PressableScale } from '@/components/PressableScale';
 import { RestSettings } from '@/components/RestSettings';
 import { SessionSettings } from '@/components/SessionSettings';
 import { StackScreen } from '@/components/StackScreen';
+import { WatchSettings } from '@/components/WatchSettings';
 import { getSplit } from '@/db/plan';
 import type { Sex } from '@/db/profile';
 import { backUp, restore } from '@/lib/backupFlow';
@@ -20,7 +21,7 @@ import { notify } from '@/lib/confirm';
 import { rise, stagger } from '@/lib/motion';
 import { pickProfilePhoto, removeAppPhoto } from '@/lib/photo';
 import { formatNumber } from '@/lib/units';
-import { APP_VERSION, checkForUpdate, type UpdateResult } from '@/lib/updates';
+import { APP_VERSION, WEAR_INSTALL_PAGE, checkForUpdate, type UpdateResult } from '@/lib/updates';
 import { currentNotes } from '@/lib/whatsNew';
 import { useProfile, useUnits } from '@/state/profile';
 import { useUpdates } from '@/state/updates';
@@ -216,6 +217,10 @@ export default function ProfileScreen() {
           <SessionSettings profile={profile} update={update} />
         </Animated.View>
 
+        <Animated.View entering={rise(468)}>
+          <WatchSettings />
+        </Animated.View>
+
         <Animated.View entering={rise(470)} style={styles.card}>
           <Pressable
             accessibilityRole="button"
@@ -281,6 +286,18 @@ export default function ProfileScreen() {
                 label={Platform.OS === 'ios' ? `Get ${release.version}` : `Download ${release.version}`}
                 onPress={() => Linking.openURL(release.url)}
               />
+              {release.watchUrl && (
+                <Text style={styles.meta}>
+                  Your watch has a new version too.{' '}
+                  <Text
+                    style={styles.inlineLink}
+                    onPress={() => Linking.openURL(WEAR_INSTALL_PAGE)}
+                    accessibilityRole="link"
+                  >
+                    How to install it
+                  </Text>
+                </Text>
+              )}
             </View>
           )}
         </Animated.View>

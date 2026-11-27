@@ -42,7 +42,9 @@
         "android.permission.health.READ_BODY_FAT",
         "android.permission.health.READ_BODY_WATER_MASS",
         "android.permission.health.READ_BONE_MASS",
-        "android.permission.health.READ_BASAL_METABOLIC_RATE"
+        "android.permission.health.READ_BASAL_METABOLIC_RATE",
+        "android.permission.health.WRITE_EXERCISE",
+        "android.permission.health.WRITE_HEART_RATE"
       ]
     },
     "web": {

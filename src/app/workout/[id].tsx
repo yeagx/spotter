@@ -66,8 +66,11 @@ import { openSwap } from '@/lib/swapPicker';
 import { formatLift, type UnitsView } from '@/lib/tracking';
 import { formatNumber, parseDecimal, parseWhole } from '@/lib/units';
 import { useContentColumn } from '@/hooks/useContentColumn';
+import { takeOverOnPhone, wearSupported } from '@/lib/wear';
+import { onDataChanged } from '@/db/changes';
 import {
   loadWorkoutUi,
+  patchLive,
   saveWorkoutUi,
   setLive,
   setWorkoutOpen,
@@ -75,6 +78,7 @@ import {
   type DraftRow,
 } from '@/state/liveSession';
 import { useProfile, useUnits } from '@/state/profile';
+import { useSessionDevice } from '@/state/wearOwner';
 import { colors, layout, motion, radius, size, space, type } from '@/theme';
 
 // One set row. The fields hold what's on screen (in the user's units) so typing is
@@ -202,7 +206,102 @@ function prefillRow(i: number, last: Lift[], item: DayExercise, u: Units): Row {
 const prefill = (count: number, last: Lift[], item: DayExercise, u: Units): Row[] =>
   Array.from({ length: count }, (_, i) => prefillRow(i, last, item, u));
 
-export default function WorkoutScreen() {
+// The session runs on the phone, or on the Wear OS watch (docs/wear-os.md): one device at
+// a time. While the watch has it, the phone shows that and offers to take it back.
+// Taking it back mounts the workout fresh, so it loads the sets the watch logged.
+export default function WorkoutRoute() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const db = useSQLiteContext();
+  const device = useSessionDevice(db, wearSupported ? id : null);
+  const [round, setRound] = useState(0);
+  const was = useRef(device);
+  useEffect(() => {
+    if (was.current === 'watch' && device === 'phone') setRound((r) => r + 1);
+    was.current = device;
+  }, [device]);
+  if (device === undefined) return <View style={styles.root} />;
+  if (device === 'watch') return <OnWatch id={id} />;
+  return <WorkoutScreen key={round} />;
+}
+
+// The watch has this session. Sets ticked on it arrive here when the two are close, and
+// all at once when they meet again.
+function OnWatch({ id }: { id: string }) {
+  const db = useSQLiteContext();
+  const { isWide } = useContentColumn();
+  const [dayName, setDayName] = useState('');
+  const [sets, setSets] = useState(0);
+  const [busy, setBusy] = useState(false);
+
+  // The phone stops counting its own rest and takes its lock-screen card down.
+  useEffect(() => {
+    cancelRestEnd();
+    clearLiveWorkout();
+    patchLive({ restEndsAt: null });
+    setWorkoutOpen(true);
+    return () => setWorkoutOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      const session = await getSession(db, id);
+      if (!session) {
+        router.back();
+        return;
+      }
+      if (session.finishedAt) {
+        router.replace({ pathname: '/done/[id]', params: { id } });
+        return;
+      }
+      const day = session.splitDayId ? await getDay(db, session.splitDayId) : null;
+      setDayName(day?.name ?? '');
+      setSets((await listSetLogs(db, id)).length);
+    };
+    load().catch(() => {});
+    return onDataChanged(() => {
+      load().catch(() => {});
+    });
+  }, [db, id]);
+
+  const continueHere = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await takeOverOnPhone(db, id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <View style={[styles.column, isWide && styles.columnWide]}>
+        <View style={styles.header}>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Leave for now"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            style={styles.close}
+          >
+            <ChevronDownIcon color={colors.ink} size={size.iconMd} />
+          </PressableScale>
+        </View>
+        <View style={styles.rest}>
+          <Text style={styles.label}>On your watch</Text>
+          <Text style={styles.restNext}>{dayName}</Text>
+          <Text style={[styles.meta, styles.centered]}>
+            {sets === 1 ? '1 set here so far.' : `${sets} sets here so far.`} The rest arrive when your watch is near.
+          </Text>
+        </View>
+        <PinnedFooter>
+          <PrimaryButton label="Continue here" onPress={continueHere} disabled={busy} />
+        </PinnedFooter>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function WorkoutScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const db = useSQLiteContext();
   const units = useUnits();

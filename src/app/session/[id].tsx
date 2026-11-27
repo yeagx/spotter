@@ -185,6 +185,8 @@ export default function SessionCardScreen() {
                 <Text allowFontScaling={false} style={styles.countLabel} numberOfLines={1}>
                   {summary.lines.length} {summary.lines.length === 1 ? 'exercise' : 'exercises'} ·{' '}
                   {summary.sets} {summary.sets === 1 ? 'set' : 'sets'}
+                  {/* Measured by the watch when the session ran on it. */}
+                  {summary.heart ? ` · avg ${summary.heart.avg} bpm · max ${summary.heart.max}` : ''}
                 </Text>
               </Animated.View>
 

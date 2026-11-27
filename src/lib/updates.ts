@@ -13,6 +13,11 @@ export const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 // SideStore offers each new version itself and updates Spotter in place, data kept.
 export const IOS_INSTALL_PAGE = 'https://spotter-eg.vercel.app/#ios';
 
+// The Wear OS watch app is its own APK on the same release (Spotter-wear-vX.Y.Z.apk).
+// A phone can't install onto a watch by itself; the website's Wear OS section shows how
+// (Wear Installer 2, or ADB over Wi-Fi).
+export const WEAR_INSTALL_PAGE = 'https://spotter-eg.vercel.app/#wear';
+
 type Version = [number, number, number];
 
 // Tags are vMAJOR.MINOR.PATCH and match app.json's version.
@@ -31,7 +36,8 @@ export function isNewer(candidate: string, current: string): boolean {
   return false;
 }
 
-export type Release = { version: string; notes: string; url: string };
+// `watchUrl`: the release also has a watch APK (Android only).
+export type Release = { version: string; notes: string; url: string; watchUrl?: string };
 
 export type UpdateResult = { status: 'latest' } | { status: 'available'; release: Release };
 
@@ -52,13 +58,16 @@ export async function checkForUpdate(): Promise<UpdateResult> {
   if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
   const latest = (await res.json()) as GitHubRelease;
   if (!isNewer(latest.tag_name, APP_VERSION)) return { status: 'latest' };
-  const apk = latest.assets.find((a) => a.name.toLowerCase().endsWith('.apk'));
+  const apks = latest.assets.filter((a) => a.name.toLowerCase().endsWith('.apk'));
+  const watch = apks.find((a) => a.name.toLowerCase().includes('-wear-'));
+  const apk = apks.find((a) => a !== watch);
   return {
     status: 'available',
     release: {
       version: latest.tag_name.replace(/^v?/, 'v'),
       notes: plainNotes(latest.body ?? ''),
       url: Platform.OS === 'ios' ? IOS_INSTALL_PAGE : (apk?.browser_download_url ?? latest.html_url),
+      ...(Platform.OS === 'android' && watch ? { watchUrl: watch.browser_download_url } : {}),
     },
   };
 }

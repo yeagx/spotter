@@ -9,10 +9,23 @@ import {
 } from 'react-native-android-widget';
 
 import { onDataChanged } from '@/db/changes';
+import { drainWearInbox } from '@/lib/wear';
 
 import { BestLiftConfig } from './BestLiftConfig';
 import { clearBestLiftChoice } from './data';
+import { schemaReady } from './db';
 import { WIDGET_NAMES, renderWidget, widgetDb } from './render';
+
+// Sets logged on the watch with Spotter closed wait in the watch inbox; the watch module
+// asks the widgets to redraw, and this merges them first so the redraw includes them.
+async function mergeWatch() {
+  try {
+    const db = await widgetDb();
+    if (await schemaReady(db)) await drainWearInbox(db);
+  } catch {
+    // Widgets draw from whatever is there.
+  }
+}
 
 // Android home screen widgets. Loaded from the entry file (index.ts), only in builds
 // that include the native module.
@@ -57,6 +70,7 @@ registerWidgetTaskHandler(async ({ widgetInfo, widgetAction, renderWidget: draw 
     }
     case 'WIDGET_UPDATE':
     case 'WIDGET_RESIZED': {
+      await mergeWatch();
       const info = await fresh(widgetInfo);
       draw(await renderWidget(info.widgetName, info));
       break;

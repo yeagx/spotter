@@ -11,6 +11,7 @@ export type Session = {
   splitDayId: string | null;
   startedAt: number;
   finishedAt: number | null;
+  device: 'phone' | 'watch'; // where it was started
 };
 
 // One logged set. Fields an exercise doesn't track are 0 (see Tracking): a treadmill
@@ -63,6 +64,7 @@ type SessionRow = {
   split_day_id: string | null;
   started_at: number;
   finished_at: number | null;
+  device: 'phone' | 'watch' | null;
 };
 
 type SetLogRow = {
@@ -81,6 +83,7 @@ const toSession = (r: SessionRow): Session => ({
   splitDayId: r.split_day_id,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
+  device: r.device ?? 'phone',
 });
 
 const toSetLog = (r: SetLogRow): SetLog => ({
@@ -188,9 +191,27 @@ export async function saveSetLog(
   dataChanged();
 }
 
+// Unticking leaves a tombstone, so a copy of the set still on its way from the watch
+// can't bring it back (see db/wearSync).
 export async function deleteSetLog(db: SQLiteDatabase, id: string): Promise<void> {
-  await db.runAsync('DELETE FROM set_log WHERE id = ?', id);
+  await db.withTransactionAsync(async () => {
+    await tombstone(db, `id = ?`, id);
+    await db.runAsync('DELETE FROM set_log WHERE id = ?', id);
+  });
   dataChanged();
+}
+
+// Records the sets matching `where` (on set_log) as deleted.
+export async function tombstone(db: SQLiteDatabase, where: string, ...params: (string | number)[]) {
+  const now = Date.now();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO set_log_tombstone (id, session_id, deleted_at, created_at, updated_at)
+     SELECT id, session_id, ?, ?, ? FROM set_log WHERE ${where}`,
+    now,
+    now,
+    now,
+    ...params,
+  );
 }
 
 // How many sets each exercise has in this session, for the ones where the user added or
@@ -236,6 +257,7 @@ export async function removeSet(
 ): Promise<void> {
   const now = Date.now();
   await db.withTransactionAsync(async () => {
+    await tombstone(db, 'session_id = ? AND exercise_id = ? AND set_index = ?', sessionId, item.exerciseId, setIndex);
     await db.runAsync(
       'DELETE FROM set_log WHERE session_id = ? AND exercise_id = ? AND set_index = ?',
       sessionId,
@@ -431,7 +453,18 @@ export type SessionSummary = {
   lines: SummaryLine[]; // in the order the exercises were first done
   sets: number;
   volumeKg: number; // weight × reps over every set; 0 for a bodyweight-only session
+  heart: Heart | null; // measured by the watch, when the session ran on it
 };
+
+export type Heart = { avg: number; max: number };
+
+export async function sessionHeart(db: SQLiteDatabase, sessionId: string): Promise<Heart | null> {
+  const row = await db.getFirstAsync<{ avg_bpm: number | null; max_bpm: number | null }>(
+    'SELECT avg_bpm, max_bpm FROM session_heart WHERE session_id = ?',
+    sessionId,
+  );
+  return row?.avg_bpm && row.max_bpm ? { avg: row.avg_bpm, max: row.max_bpm } : null;
+}
 
 // Everything the finished-session screen and its share card say about one session.
 export async function sessionSummary(db: SQLiteDatabase, sessionId: string): Promise<SessionSummary | null> {
@@ -473,6 +506,7 @@ export async function sessionSummary(db: SQLiteDatabase, sessionId: string): Pro
     lines: [...lines.values()],
     sets: rows.length,
     volumeKg,
+    heart: await sessionHeart(db, sessionId),
   };
 }
 

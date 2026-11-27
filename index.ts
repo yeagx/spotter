@@ -17,3 +17,12 @@ if (
 if (Platform.OS === 'ios' && requireOptionalNativeModule('ExpoWidgets') != null) {
   require('./src/widgets/ios');
 }
+
+// Spotter on a Wear OS watch (docs/wear-os.md): snapshot out, watch sessions in. Only when
+// this build has the module; it opens its own connection, like the widgets, so it also
+// works when Android starts Spotter in the background for a widget.
+if (Platform.OS === 'android' && requireOptionalNativeModule('SpotterWear') != null) {
+  const { startWear } = require('./src/lib/wear');
+  const { widgetDb } = require('./src/widgets/db');
+  startWear(widgetDb);
+}

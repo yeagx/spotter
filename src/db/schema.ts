@@ -209,4 +209,40 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE profile ADD COLUMN music_controls INTEGER NOT NULL DEFAULT 1 CHECK (music_controls IN (0, 1));
   `,
+  // 10: Spotter on a Wear OS watch (docs/wear-os.md). A session can run on the watch with
+  // the phone far away and sync later, so:
+  // - session.device: where it was started, for the session's own screen.
+  // - session_heart: heart rate the watch measured during it (bpm), samples as
+  //   [[epoch ms, bpm], ...].
+  // - set_log_tombstone: a set unticked on one device, so an older copy of it arriving
+  //   from the other can't bring it back.
+  // - wear_op: operations from the watch already applied, so a batch delivered twice
+  //   changes nothing.
+  `
+  ALTER TABLE session ADD COLUMN device TEXT NOT NULL DEFAULT 'phone' CHECK (device IN ('phone', 'watch'));
+
+  CREATE TABLE session_heart (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES session (id) ON DELETE CASCADE,
+    avg_bpm INTEGER,
+    max_bpm INTEGER,
+    samples_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE set_log_tombstone (
+    id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE wear_op (
+    id TEXT PRIMARY KEY NOT NULL,
+    applied_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
