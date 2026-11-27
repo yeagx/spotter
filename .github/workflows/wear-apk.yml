@@ -1,0 +1,139 @@
+# The Wear OS watch app (wear/), attached to the GitHub release next to the phone APK
+# and the IPA, as Spotter-wear-vX.Y.Z.apk.
+#
+# Runs when a release tag vX.Y.Z is pushed (the same tags as the phone app), or by hand
+# from the Actions tab. The tag must match app.json's version (the watch app reads it).
+#
+# Signing: Wear OS only lets the phone and watch apps talk (Data Layer) when both have the
+# same package AND signing key. The phone APK is signed by EAS's keystore, so this uses
+# the same one, from these secrets (docs/wear-os.md says how to add them once):
+#   WEAR_KEYSTORE_BASE64, WEAR_KEYSTORE_PASSWORD, WEAR_KEY_ALIAS, WEAR_KEY_PASSWORD
+# A release build without them fails. By hand with "attach" off (the default), it's a
+# test build: debug-signed when the secrets are missing, kept as the run's artifact.
+
+name: Wear OS APK
+
+on:
+  push:
+    tags: ['v*.*.*']
+    branches: [master]
+    paths: ['wear/**', 'app.json', '.github/workflows/wear-apk.yml']
+  workflow_dispatch:
+    inputs:
+      attach:
+        description: Attach the APK to the release (off = a test build, kept as the run's artifact)
+        type: boolean
+        default: false
+      tag:
+        description: Release to attach to, e.g. v1.9.0. Leave empty for app.json's version.
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wear-apk-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ inputs.tag }}
+          ATTACH: ${{ inputs.attach }}
+        run: |
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          RELEASE=false
+          if [ "$EVENT" = "push" ] && [ "$REF_TYPE" = "tag" ]; then RELEASE=true; TAG="$GITHUB_REF_NAME"; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$ATTACH" = "true" ]; then RELEASE=true; TAG="${INPUT_TAG:-v$APP_VERSION}"; fi
+          if [ "$RELEASE" != "true" ]; then
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "apk=Spotter-wear-v$APP_VERSION-test-${GITHUB_SHA::7}.apk" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$TAG" != "v$APP_VERSION" ]; then
+            echo "::error::Tag $TAG doesn't match app.json's version ($APP_VERSION)."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk=Spotter-wear-$TAG.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Use the phone app's signing key
+        env:
+          KEYSTORE: ${{ secrets.WEAR_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.WEAR_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.WEAR_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.WEAR_KEY_PASSWORD }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            if [ -n "$TAG" ]; then
+              echo "::error::No signing secrets. A release watch APK must use the phone app's key (docs/wear-os.md)."
+              exit 1
+            fi
+            echo "::warning::No signing secrets: debug-signed test build. It runs, but won't sync with the released phone app."
+            exit 0
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/spotter.jks"
+          {
+            echo "SPOTTER_KEYSTORE=$RUNNER_TEMP/spotter.jks"
+            echo "SPOTTER_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "SPOTTER_KEY_ALIAS=$KEY_ALIAS"
+            echo "SPOTTER_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Test and build
+        working-directory: wear
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Name the APK
+        env:
+          APK: ${{ steps.version.outputs.apk }}
+        run: |
+          cp wear/app/build/outputs/apk/release/app-release.apk "$APK"
+          ls -lh "$APK"
+
+      - name: Keep the APK as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.apk }}
+          path: ${{ steps.version.outputs.apk }}
+          retention-days: 30
+
+      # A pushed tag can come before its release: wait for it (up to 45 minutes).
+      - name: Attach the APK to the release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          APK: ${{ steps.version.outputs.apk }}
+        run: |
+          for i in $(seq 1 45); do
+            gh release view "$TAG" > /dev/null 2>&1 && break
+            echo "No release $TAG yet, waiting a minute ($i/45)"
+            sleep 60
+          done
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::warning::No release $TAG on GitHub. The APK is kept as this run's artifact."
+            exit 0
+          fi
+          gh release upload "$TAG" "$APK" --clobber
+          echo "Attached $APK to $TAG"

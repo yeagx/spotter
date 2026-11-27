@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Spotter</string>
+  <string name="tile_label">Today’s session</string>
+  <string name="channel_workout">Workout in progress</string>
+</resources>

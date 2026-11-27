@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-feature android:name="android.hardware.type.watch" />
+
+  <!-- The rest timer's buzz and the Ongoing Activity while a session runs. -->
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <!-- Rest ends on time with the screen off. -->
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+  <!-- Heart rate during a session: BODY_SENSORS up to Wear OS 5, READ_HEART_RATE after. -->
+  <uses-permission android:name="android.permission.BODY_SENSORS" android:maxSdkVersion="35" />
+  <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+  <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
+  <application
+    android:name=".SpotterWearApp"
+    android:allowBackup="false"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:supportsRtl="true"
+    android:theme="@android:style/Theme.DeviceDefault">
+
+    <!-- Runs on its own: the phone can be in a locker. -->
+    <meta-data
+      android:name="com.google.android.wearable.standalone"
+      android:value="true" />
+
+    <uses-library
+      android:name="com.google.android.wearable"
+      android:required="false" />
+
+    <activity
+      android:name=".MainActivity"
+      android:exported="true"
+      android:launchMode="singleTask"
+      android:taskAffinity=""
+      android:theme="@style/Spotter">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+
+    <!-- The plan and any open session from the phone, and takeovers. -->
+    <service
+      android:name=".PhoneListenerService"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+        <data android:scheme="wear" android:host="*" android:path="/spotter/snapshot" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/spotter/" />
+      </intent-filter>
+    </service>
+
+    <!-- Keeps a session alive with the screen off: the Ongoing Activity on the watch
+         face, and heart rate through Health Services. -->
+    <service
+      android:name=".WorkoutService"
+      android:exported="false"
+      android:foregroundServiceType="health|specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="A strength workout in progress: the next set and the rest timer, when heart rate isn't allowed." />
+    </service>
+
+    <receiver
+      android:name=".RestAlarmReceiver"
+      android:exported="false" />
+
+    <service
+      android:name=".TodayTileService"
+      android:exported="true"
+      android:label="@string/tile_label"
+      android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data
+        android:name="androidx.wear.tiles.PREVIEW"
+        android:resource="@drawable/tile_preview" />
+    </service>
+  </application>
+</manifest>
