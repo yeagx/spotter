@@ -4,7 +4,12 @@ import { AppState, Platform } from 'react-native';
 
 import { onDataChanged } from '@/db/changes';
 import { getMeta } from '@/db/meta';
-import { applyBatch, setOwner, type Owner, type WearBatch } from '@/db/wearSync';
+import { MIGRATIONS } from '@/db/schema';
+import { getOpenSession } from '@/db/sessions';
+import { applyBatch, getOwner, setOwner, type Owner, type WearBatch } from '@/db/wearSync';
+import { writeWorkout } from '@/lib/healthWrite';
+import { clearLiveWorkout } from '@/lib/liveWorkout';
+import { cancelRestEnd } from '@/lib/restAlert';
 import { buildSnapshot } from '@/lib/wearSnapshot';
 import { loadLive } from '@/state/liveSession';
 import { emitOwner } from '@/state/wearOwner';
@@ -65,7 +70,15 @@ export function drainWearInbox(db: SQLiteDatabase): Promise<void> {
           }
           try {
             const { finished } = await applyBatch(db, batch);
-            for (const op of batch.ops) if (op.type === 'owner') emitOwner({ session: op.session, device: op.device, since: op.since });
+            for (const op of batch.ops) {
+              if (op.type !== 'owner') continue;
+              emitOwner({ session: op.session, device: op.device, since: op.since });
+              // The watch has it now: the phone's lock-screen card and rest alert step aside.
+              if (op.device === 'watch' && (await getOpenSession(db))?.id === op.session) {
+                clearLiveWorkout();
+                cancelRestEnd();
+              }
+            }
             done.push(item.name);
             for (const id of finished) await writeHealth(db, id).catch(() => {});
           } catch {
@@ -95,8 +108,23 @@ function toBatch(raw: unknown): WearBatch | null {
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 const PUSH_QUIET_MS = 2000;
 
-export async function pushSnapshot(db: SQLiteDatabase): Promise<boolean> {
+// Whether a watch with Spotter is paired, looked up now and then: without one there's
+// nothing to build a snapshot for.
+let watchKnown: { at: number; yes: boolean } | null = null;
+const WATCH_RECHECK_MS = 10 * 60 * 1000;
+
+async function hasWatch(): Promise<boolean> {
+  if (watchKnown && Date.now() - watchKnown.at < WATCH_RECHECK_MS) return watchKnown.yes;
+  const yes = (await listWatches()).some((w) => w.hasApp);
+  watchKnown = { at: Date.now(), yes };
+  return yes;
+}
+
+// `force`: Profile's "Send your plan to the watch now" skips the paired-watch check.
+export async function pushSnapshot(db: SQLiteDatabase, force = false): Promise<boolean> {
   if (!native) return false;
+  if (force) watchKnown = null;
+  else if (!(await hasWatch())) return false;
   try {
     const snap = await buildSnapshot(db);
     return await native.putSnapshot(JSON.stringify(snap));
@@ -108,7 +136,9 @@ export async function pushSnapshot(db: SQLiteDatabase): Promise<boolean> {
 // "Continue here": the phone takes the session over and tells the watch now if it can
 // (the snapshot tells it later otherwise).
 export async function takeOverOnPhone(db: SQLiteDatabase, sessionId: string): Promise<void> {
-  const owner: Owner = { session: sessionId, device: 'phone', since: Date.now() };
+  // Always later than the takeover it replaces, even if the watch's clock runs ahead.
+  const current = await getOwner(db, sessionId);
+  const owner: Owner = { session: sessionId, device: 'phone', since: Math.max(Date.now(), (current?.since ?? 0) + 1) };
   await setOwner(db, owner);
   emitOwner(owner);
   if (native) {
@@ -116,7 +146,7 @@ export async function takeOverOnPhone(db: SQLiteDatabase, sessionId: string): Pr
       .sendMessage('/spotter/owner', JSON.stringify({ op: `p-${owner.since}`, type: 'owner', ...owner }))
       .catch(() => {});
   }
-  await pushSnapshot(db);
+  await pushSnapshot(db, true);
 }
 
 export async function listWatches(): Promise<Watch[]> {
@@ -142,7 +172,6 @@ async function writeHealth(db: SQLiteDatabase, sessionId: string) {
     'SELECT samples_json FROM session_heart WHERE session_id = ?',
     sessionId,
   );
-  const { writeWorkout } = await import('@/lib/healthWrite');
   let samples: [number, number][] = [];
   try {
     samples = heart ? (JSON.parse(heart.samples_json) as [number, number][]) : [];
@@ -167,7 +196,6 @@ export function startWear(getDb: () => Promise<SQLiteDatabase>) {
       .then(async (db) => {
         // Only the app migrates (db/init.ts). Until it has, leave the inbox alone.
         const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-        const { MIGRATIONS } = await import('@/db/schema');
         if ((row?.user_version ?? 0) < MIGRATIONS.length) return;
         await fn(db);
       })

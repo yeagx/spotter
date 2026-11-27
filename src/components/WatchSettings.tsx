@@ -48,7 +48,7 @@ export function WatchSettings() {
 
   const send = async () => {
     setSent('sending');
-    setSent((await pushSnapshot(db)) ? 'sent' : 'failed');
+    setSent((await pushSnapshot(db, true)) ? 'sent' : 'failed');
   };
 
   const setHealthWrite = async (on: boolean) => {

@@ -163,7 +163,8 @@ object Store {
     val snap = _snapshot.value ?: return
     val open = snap.open ?: return
     val day = snap.days.firstOrNull { it.id == open.dayId } ?: return
-    val now = System.currentTimeMillis()
+    // Always later than the phone's own takeover, even if the phone's clock runs ahead.
+    val now = max(System.currentTimeMillis(), open.ownerSince + 1)
     synchronized(lock) {
       if (_active.value != null) return
       val a = Workout.resume(open, day, snap, now)
