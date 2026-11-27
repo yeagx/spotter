@@ -120,7 +120,8 @@ The watch keeps an **outbox** of operations. Each sync sends the unsent ones as 
    "Continue here?". Yes = owner phone (now), sent to the watch, which then shows
    "Continued on your phone" and stops its timer.
 4. **The later takeover wins** (`since`). Neither device ever waits for the other, so
-   taking over always works offline.
+   taking over always works offline. A takeover is stamped at least 1 ms after the one it
+   replaces, so two clocks a few seconds apart can't bounce a session back.
 5. **Both logged while apart.** Sets merge by their unique id: the same id is the same
    set (the newer `at` wins), so nothing duplicates. Two *different* sets in the same slot
    (same session, exercise and set number) are both real: the later one moves to the next
