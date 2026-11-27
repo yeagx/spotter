@@ -78,6 +78,8 @@ dependencies {
   implementation("androidx.core:core-ktx:1.19.1")
   implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
   implementation("androidx.lifecycle:lifecycle-service:2.11.1")
+  // Play services brings an old Fragment; the permission request needs 1.3 or newer.
+  implementation("androidx.fragment:fragment:1.8.9")
 
   // Compose for Wear OS.
   implementation("androidx.wear.compose:compose-material:1.7.2")

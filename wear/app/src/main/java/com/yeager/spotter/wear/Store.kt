@@ -47,7 +47,7 @@ object Store {
 
   private var ready = false
 
-  fun init(context: Context) = synchronized(lock) {
+  fun init(context: Context): Unit = synchronized(lock) {
     if (ready) return
     app = context.applicationContext
     read("snapshot.json")?.let { runCatching { _snapshot.value = Snapshot.parse(it) } }
