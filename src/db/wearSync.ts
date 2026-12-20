@@ -55,6 +55,17 @@ export async function getOwner(db: SQLiteDatabase, sessionId: string): Promise<O
   }
 }
 
+// The last takeover of any session, kept after it ends: it tells a watch that still has
+// the session open that the phone took it, even when the phone has since finished it.
+export async function lastOwner(db: SQLiteDatabase): Promise<Owner | null> {
+  try {
+    const raw = await getMeta(db, OWNER_KEY);
+    return raw ? (JSON.parse(raw) as Owner) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Takes the session over. Returns false when a newer takeover is already recorded.
 export async function setOwner(db: SQLiteDatabase, owner: Owner): Promise<boolean> {
   const current = await getOwner(db, owner.session);
@@ -65,9 +76,11 @@ export async function setOwner(db: SQLiteDatabase, owner: Owner): Promise<boolea
 
 // Which sessions a batch finished, so the caller can do what follows a finish (Health
 // Connect, the lock screen). Throws only when the database itself fails.
-export async function applyBatch(db: SQLiteDatabase, batch: WearBatch): Promise<{ finished: string[]; touched: string[] }> {
+// `changed`: sessions whose sets, set counts or swaps it changed, so a workout on screen
+// can show them.
+export async function applyBatch(db: SQLiteDatabase, batch: WearBatch): Promise<{ finished: string[]; changed: string[] }> {
   const finished: string[] = [];
-  const touched = new Set<string>();
+  const changed = new Set<string>();
   await db.withTransactionAsync(async () => {
     for (const op of batch.ops) {
       if (!op?.op || !op.type) continue;
@@ -75,8 +88,7 @@ export async function applyBatch(db: SQLiteDatabase, batch: WearBatch): Promise<
       if (seen) continue;
       const done = await applyOp(db, op);
       if (done === 'finished' && op.type === 'finish') finished.push(op.session);
-      if ('session' in op) touched.add(op.session);
-      else if (op.type === 'session') touched.add(op.id);
+      if (op.type === 'set' || op.type === 'unset' || op.type === 'count' || op.type === 'swap') changed.add(op.session);
       const now = Date.now();
       await db.runAsync(
         'INSERT INTO wear_op (id, applied_at, created_at, updated_at) VALUES (?, ?, ?, ?)',
@@ -88,7 +100,7 @@ export async function applyBatch(db: SQLiteDatabase, batch: WearBatch): Promise<
     }
   });
   dataChanged();
-  return { finished, touched: [...touched] };
+  return { finished, changed: [...changed] };
 }
 
 async function applyOp(db: SQLiteDatabase, op: WearOp): Promise<'finished' | void> {

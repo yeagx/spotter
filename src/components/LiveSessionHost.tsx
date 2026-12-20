@@ -6,7 +6,9 @@ import { enterFocus, leaveFocus } from '@/lib/focus';
 import { haptic } from '@/lib/haptics';
 import { clearLiveWorkout, onLiveAction } from '@/lib/liveWorkout';
 import { playRestDone } from '@/lib/restAlert';
+import { wearSupported } from '@/lib/wear';
 import { useProfile } from '@/state/profile';
+import { useSessionDevice } from '@/state/wearOwner';
 import {
   loadLive,
   patchLive,
@@ -61,8 +63,10 @@ export function LiveSessionHost() {
   }, [db, loaded, profile, focusOn]);
 
   const restEndsAt = live?.restEndsAt ?? null;
+  // A rest running on the watch ends on the wrist; the phone stays quiet.
+  const onWatch = useSessionDevice(db, wearSupported ? sessionId : null) === 'watch';
   useEffect(() => {
-    if (workoutOpen || restEndsAt === null) return;
+    if (workoutOpen || onWatch || restEndsAt === null) return;
     const wait = restEndsAt - Date.now();
     if (wait <= 0) return;
     const t = setTimeout(() => {
@@ -70,7 +74,7 @@ export function LiveSessionHost() {
       patchLive({ restEndsAt: null });
     }, wait);
     return () => clearTimeout(t);
-  }, [workoutOpen, restEndsAt, alertMode]);
+  }, [workoutOpen, onWatch, restEndsAt, alertMode]);
 
   useEffect(() => {
     if (workoutOpen || !sessionId) return;

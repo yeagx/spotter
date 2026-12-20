@@ -22,6 +22,8 @@ import kotlin.math.roundToInt
 data class Finished(val dayName: String, val sets: Int, val exercises: Int, val minutes: Int, val avgBpm: Int?, val bests: Int)
 
 object Store {
+  private const val ENDED_MAX = 20
+
   private lateinit var app: Context
   private val lock = Any()
 
@@ -43,14 +45,19 @@ object Store {
   private val localDone = mutableMapOf<String, Long>()
   private val outbox = mutableListOf<JSONObject>()
   private val heart = mutableListOf<Pair<Long, Int>>()
-  private var bests = 0
+  private var heartFor: String? = null // the session those beats belong to
+  private var phone: PhoneLive? = null // the phone's open session, as it last said
+  private val ended = mutableListOf<String>() // finished here; the phone may not know yet
 
   private var ready = false
 
   fun init(context: Context): Unit = synchronized(lock) {
     if (ready) return
     app = context.applicationContext
-    read("snapshot.json")?.let { runCatching { _snapshot.value = Snapshot.parse(it) } }
+    read("live.json")?.let { runCatching { phone = PhoneLive.parse(it) } }
+    read("snapshot.json")?.let { runCatching { _snapshot.value = withLive(Snapshot.parse(it)) } }
+    read("ended.json")?.let { runCatching { ended += JSONArray(it).strings() } }
+    heartFor = read("heart-for.txt")
     read("active.json")?.let { runCatching { _active.value = Active.of(JSONObject(it)) } }
     read("outbox.json")?.let { runCatching { outbox += JSONArray(it).objects() } }
     read("done.json")?.let { runCatching { val o = JSONObject(it); for (k in o.keys()) localDone[k] = o.getLong(k) } }
@@ -71,17 +78,56 @@ object Store {
       val current = _snapshot.value
       if (current != null && current.at > snap.at) return // an older one, late
       write("snapshot.json", text)
-      _snapshot.value = snap
-      val a = _active.value
-      val open = snap.open
-      if (a != null && open != null && open.id == a.id && open.ownerDevice == "phone" && open.ownerSince > a.ownerSince) {
-        handedOff()
-      }
+      _snapshot.value = withLive(snap)
+      follow(_snapshot.value?.open)
       // Days the phone now knows are done no longer need remembering here.
       localDone.keys.retainAll { it !in snap.doneThisWeek }
       saveDone()
     }
     changed()
+  }
+
+  // The phone's open session changed: a set, a rest, another exercise, or it ended.
+  fun onLive(text: String) {
+    val live = runCatching { PhoneLive.parse(text) }.getOrNull() ?: return
+    synchronized(lock) {
+      if ((phone?.at ?: 0L) >= live.at) return
+      phone = live
+      write("live.json", text)
+      _snapshot.value = _snapshot.value?.let { withLive(it) }
+      val a = _active.value
+      if (a != null && live.ownerSession == a.id && live.ownerDevice == "phone" && live.ownerSince > a.ownerSince) {
+        handedOff(finished = live.open?.id != a.id)
+      } else {
+        follow(live.open)
+      }
+    }
+    changed()
+  }
+
+  // The snapshot with whichever word on the open session is newer.
+  private fun withLive(snap: Snapshot): Snapshot {
+    val live = phone ?: return snap
+    return if (live.at > snap.at) snap.copy(open = live.open) else snap
+  }
+
+  // What the phone says about the session running here: it took it over, or it logged a
+  // set this one hasn't got.
+  private fun follow(open: OpenSession?) {
+    val a = _active.value ?: return
+    if (open == null || open.id != a.id) return
+    if (open.ownerDevice == "phone" && open.ownerSince > a.ownerSince) {
+      handedOff()
+      return
+    }
+    val merged = Workout.mergeSets(a, open)
+    if (merged != a) set(merged)
+  }
+
+  // The session open on the phone, to show and carry on from. Not one that ended here:
+  // the phone may not have heard yet.
+  fun openElsewhere(snap: Snapshot): OpenSession? = synchronized(lock) {
+    snap.open?.takeIf { it.id != _active.value?.id && it.id !in ended }
   }
 
   // "Continue here" pressed on the phone.
@@ -96,11 +142,14 @@ object Store {
     changed()
   }
 
-  private fun handedOff() {
+  private fun handedOff(finished: Boolean = false) {
+    // The heart rate so far goes with it. Kept here too: if the session comes back, it
+    // carries on from these beats.
+    _active.value?.let { queueHeart(it.id) }
+    saveHeart()
     _active.value = null
     write("active.json", null)
-    clearHeart()
-    _notice.value = "Continued on your phone."
+    _notice.value = if (finished) "Finished on your phone." else "Continued on your phone."
   }
 
   fun clearNotice() {
@@ -151,28 +200,27 @@ object Store {
       val a = Workout.start(day, snap, UUID.randomUUID().toString(), now)
       queue(op("session").put("id", a.id).put("dayId", day.id).put("startedAt", now).put("device", "watch"))
       queue(op("owner").put("session", a.id).put("device", "watch").put("since", now))
-      clearHeart()
-      bests = 0
+      heartOf(a.id)
       set(a)
     }
     changed()
   }
 
-  // The phone's open session, carried on here.
+  // The phone's open session, carried on here from the same moment, mid-rest included.
   fun continueOpen() {
     val snap = _snapshot.value ?: return
-    val open = snap.open ?: return
+    val open = openElsewhere(snap) ?: return
     val day = snap.days.firstOrNull { it.id == open.dayId } ?: return
     // Always later than the phone's own takeover, even if the phone's clock runs ahead.
-    val now = max(System.currentTimeMillis(), open.ownerSince + 1)
+    val now = System.currentTimeMillis()
+    val since = max(now, open.ownerSince + 1)
     synchronized(lock) {
       if (_active.value != null) return
-      val a = Workout.resume(open, day, snap, now)
-      val owner = op("owner").put("session", a.id).put("device", "watch").put("since", now)
+      val a = Workout.resume(open, day, snap, since, now)
+      val owner = op("owner").put("session", a.id).put("device", "watch").put("since", since)
       queue(owner)
       Sync.sendOwner(app, owner)
-      clearHeart()
-      bests = 0
+      heartOf(a.id)
       set(a)
     }
     changed()
@@ -221,7 +269,6 @@ object Store {
       // New best: beats every earlier session and every set already done today.
       val today = Workout.top(b.rows.filterIndexed { j, r -> j != ri && r.done }.map { it.lift }, t)
       val isBest = b.best != null && Workout.beats(row.lift, b.best, t) && Workout.beats(row.lift, today, t)
-      if (isBest) bests++
       val nb = b.copy(rows = rows)
       val blocks = a.blocks.toMutableList().also { it[bi] = nb }
 
@@ -261,7 +308,7 @@ object Store {
     val row = a.blocks.getOrNull(bi)?.rows?.getOrNull(ri) ?: return@edit a
     val id = row.logId ?: return@edit a
     queue(op("unset").put("id", id).put("session", a.id).put("at", System.currentTimeMillis()))
-    a.withRow(bi, ri, row.copy(logId = null, doneAt = 0))
+    a.withRow(bi, ri, row.copy(logId = null, doneAt = 0)).copy(removed = a.removed + id)
   }
 
   fun addSet(bi: Int) = edit { a ->
@@ -337,20 +384,10 @@ object Store {
       val a = _active.value ?: return
       val now = System.currentTimeMillis()
       val sets = a.setsDone
-      var avg: Int? = null
-      if (heart.isNotEmpty() && sets > 0) {
-        avg = heart.map { it.second }.average().roundToInt()
-        val max = heart.maxOf { it.second }
-        // About one sample every 10 s is plenty for a chart and keeps the batch small.
-        val samples = JSONArray()
-        var lastAt = 0L
-        for ((t, bpm) in heart) {
-          if (t - lastAt < 10_000) continue
-          lastAt = t
-          samples.put(JSONArray().put(t).put(bpm))
-        }
-        queue(op("heart").put("session", a.id).put("avg", avg).put("max", max).put("samples", samples))
-      }
+      val avg = if (sets > 0) queueHeart(a.id) else null
+      ended += a.id
+      while (ended.size > ENDED_MAX) ended.removeAt(0)
+      write("ended.json", JSONArray(ended).toString())
       queue(op("finish").put("session", a.id).put("finishedAt", now))
       if (sets > 0) {
         localDone[a.dayId] = now
@@ -361,7 +398,7 @@ object Store {
           exercises = a.blocks.count { b -> b.rows.any { it.done } },
           minutes = max(1, ((now - a.startedAt) / 60_000).toInt()),
           avgBpm = avg,
-          bests = bests,
+          bests = Workout.bests(a),
         )
       }
       _active.value = null
@@ -369,6 +406,29 @@ object Store {
       clearHeart()
     }
     changed()
+  }
+
+  // Where the workout is right now, for the phone (Sync.pushLive). Null without one.
+  fun live(): JSONObject? = synchronized(lock) {
+    val a = _active.value ?: return null
+    val rest = a.restEndsAt?.takeIf { it > System.currentTimeMillis() }
+    val lifts = JSONObject()
+    for (b in a.blocks) {
+      lifts.put(b.itemId, JSONArray().apply { for (r in b.rows) put(if (r.done) JSONObject.NULL else r.lift.toJson()) })
+    }
+    JSONObject()
+      .put("type", "live")
+      .put("session", a.id)
+      .put("since", a.ownerSince)
+      .put("item", a.blocks.getOrNull(a.index)?.itemId ?: JSONObject.NULL)
+      .put("restEndsAt", rest ?: JSONObject.NULL)
+      .put("restTotal", a.restTotal)
+      .put("restNote", a.restNote)
+      .put("into", a.restingInto?.let { a.blocks.getOrNull(it)?.itemId } ?: JSONObject.NULL)
+      .put("lifts", lifts)
+      .put("line", Workout.line(a))
+      .put("done", a.setsDone)
+      .put("total", a.blocks.sumOf { it.rows.size })
   }
 
   // ---------- Outbox ----------
@@ -417,6 +477,31 @@ object Store {
     write("heart.json", null)
   }
 
+  // Beats are kept per session: the same one coming back from the phone adds to its own.
+  private fun heartOf(session: String) {
+    if (heartFor == session) return
+    clearHeart()
+    heartFor = session
+    write("heart-for.txt", session)
+  }
+
+  // The session's heart rate so far, to the phone (it replaces what the phone had).
+  // Returns the average.
+  private fun queueHeart(session: String): Int? {
+    if (heart.isEmpty() || heartFor != session) return null
+    val avg = heart.map { it.second }.average().roundToInt()
+    // About one sample every 10 s is plenty for a chart and keeps the batch small.
+    val samples = JSONArray()
+    var lastAt = 0L
+    for ((t, bpm) in heart) {
+      if (t - lastAt < 10_000) continue
+      lastAt = t
+      samples.put(JSONArray().put(t).put(bpm))
+    }
+    queue(op("heart").put("session", session).put("avg", avg).put("max", heart.maxOf { it.second }).put("samples", samples))
+    return avg
+  }
+
   private fun saveHeart() = write("heart.json", JSONArray(heart.map { JSONArray().put(it.first).put(it.second) }).toString())
 
   private fun saveDone() = write("done.json", JSONObject(localDone.mapValues { it.value }).toString())
@@ -426,6 +511,7 @@ object Store {
   private fun changed() {
     if (!ready) return
     Sync.flush(app)
+    Sync.pushLive(app)
     RestAlarm.sync(app, _active.value?.restEndsAt)
     WorkoutService.sync(app, _active.value != null)
     TodayTileService.refresh(app)

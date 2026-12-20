@@ -52,9 +52,12 @@ class TodayTileService : TileService() {
   private fun layout(): LayoutElementBuilders.LayoutElement {
     val active = Store.active.value
     val snap = Store.snapshot.value
+    val open = snap?.let { Store.openElsewhere(it) }
+    val openDay = open?.let { o -> snap.days.firstOrNull { it.id == o.dayId } }
     val (label, title, line, button) = when {
       active != null -> Quad("NOW", active.dayName, "${active.setsDone} sets done", "Resume")
       snap == null -> Quad("SPOTTER", "Open Spotter", "on your phone once", null)
+      open != null && openDay != null -> Quad("ON YOUR PHONE", openDay.name, "${open.sets.size} sets done", "Continue")
       else -> {
         val weekday = Workout.today()
         val day = snap.days.firstOrNull { it.weekday == weekday && it.items.isNotEmpty() }

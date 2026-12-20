@@ -62,7 +62,89 @@ data class OpenSession(
   val counts: Map<String, Int>,
   val swaps: Map<String, String>,
   val order: List<String>,
-)
+  val ui: OpenUi? = null,
+) {
+  companion object {
+    fun of(s: JSONObject?): OpenSession? {
+      if (s == null) return null
+      val owner = s.optJSONObject("owner")
+      return OpenSession(
+        id = s.getString("id"),
+        dayId = s.getString("dayId"),
+        startedAt = s.optLong("startedAt"),
+        ownerDevice = owner?.optString("device") ?: "phone",
+        ownerSince = owner?.optLong("since") ?: s.optLong("startedAt"),
+        sets = s.optJSONArray("sets").objects().map { x ->
+          LoggedSet(
+            id = x.getString("id"),
+            ex = x.getString("ex"),
+            i = x.optInt("i"),
+            lift = Lift(x.optDouble("kg", 0.0), x.optInt("reps"), x.optInt("sec"), x.optDouble("m", 0.0)),
+            doneAt = x.optLong("doneAt"),
+          )
+        },
+        counts = s.optJSONObject("counts").ints(),
+        swaps = s.optJSONObject("swaps").strings(),
+        order = s.optJSONArray("order").strings(),
+        ui = OpenUi.of(s.optJSONObject("ui")),
+      )
+    }
+  }
+}
+
+// Where the phone's workout is: the exercise on screen, a rest that's running, numbers
+// typed but not ticked. Exercises by item id.
+data class OpenUi(
+  val item: String?,
+  val restEndsAt: Long?,
+  val restTotal: Long,
+  val restNote: String,
+  val into: String?,
+  val lifts: Map<String, List<Lift?>>,
+) {
+  companion object {
+    fun of(o: JSONObject?): OpenUi? = o?.let {
+      val lifts = it.optJSONObject("lifts") ?: JSONObject()
+      OpenUi(
+        item = it.optStringOrNull("item"),
+        restEndsAt = if (it.isNull("restEndsAt")) null else it.optLong("restEndsAt"),
+        restTotal = it.optLong("restTotal"),
+        restNote = it.optString("restNote"),
+        into = it.optStringOrNull("into"),
+        lifts = buildMap {
+          for (k in lifts.keys()) {
+            val row = lifts.optJSONArray(k) ?: continue
+            put(k, (0 until row.length()).map { i -> Lift.of(row.optJSONObject(i)) })
+          }
+        },
+      )
+    }
+  }
+}
+
+// What the phone sends as its open session changes: the session (null once it ends), and
+// the last takeover, which outlives it.
+data class PhoneLive(
+  val at: Long,
+  val open: OpenSession?,
+  val ownerSession: String?,
+  val ownerDevice: String?,
+  val ownerSince: Long,
+) {
+  companion object {
+    fun parse(text: String): PhoneLive {
+      val o = JSONObject(text)
+      val owner = o.optJSONObject("owner")
+      return PhoneLive(
+        at = o.optLong("at"),
+        open = OpenSession.of(o.optJSONObject("open")),
+        ownerSession = owner?.optStringOrNull("session"),
+        ownerDevice = owner?.optStringOrNull("device"),
+        ownerSince = owner?.optLong("since") ?: 0,
+      )
+    }
+  }
+}
 
 data class Snapshot(
   val at: Long,
@@ -133,28 +215,7 @@ data class Snapshot(
         for (id in b.keys()) put(id, b.optDouble(id))
       }
       val rest = o.optJSONObject("rest")
-      val open = o.optJSONObject("open")?.let { s ->
-        val owner = s.optJSONObject("owner")
-        OpenSession(
-          id = s.getString("id"),
-          dayId = s.getString("dayId"),
-          startedAt = s.optLong("startedAt"),
-          ownerDevice = owner?.optString("device") ?: "phone",
-          ownerSince = owner?.optLong("since") ?: s.optLong("startedAt"),
-          sets = s.optJSONArray("sets").objects().map { x ->
-            LoggedSet(
-              id = x.getString("id"),
-              ex = x.getString("ex"),
-              i = x.optInt("i"),
-              lift = Lift(x.optDouble("kg", 0.0), x.optInt("reps"), x.optInt("sec"), x.optDouble("m", 0.0)),
-              doneAt = x.optLong("doneAt"),
-            )
-          },
-          counts = s.optJSONObject("counts").ints(),
-          swaps = s.optJSONObject("swaps").strings(),
-          order = s.optJSONArray("order").strings(),
-        )
-      }
+      val open = OpenSession.of(o.optJSONObject("open"))
       return Snapshot(
         at = o.optLong("at"),
         units = o.optString("units", "kg"),
@@ -255,6 +316,7 @@ data class Active(
   val restNote: String = "",
   val restingInto: Int? = null, // the exercise rest hands over to, after an exercise's last set
   val bestUntil: Long = 0, // "new best." shows until then
+  val removed: Set<String> = emptySet(), // sets unticked here, so the phone's copy stays gone
 ) {
   val allDone get() = blocks.all { it.done }
   val setsDone get() = blocks.sumOf { b -> b.rows.count { it.done } }
@@ -269,6 +331,7 @@ data class Active(
     .put("restNote", restNote)
     .put("restingInto", restingInto ?: JSONObject.NULL)
     .put("bestUntil", bestUntil)
+    .put("removed", JSONArray(removed.toList()))
 
   companion object {
     fun of(o: JSONObject) = Active(
@@ -284,6 +347,7 @@ data class Active(
       restNote = o.optString("restNote"),
       restingInto = if (o.isNull("restingInto")) null else o.optInt("restingInto"),
       bestUntil = o.optLong("bestUntil"),
+      removed = o.optJSONArray("removed").strings().toSet(),
     )
   }
 }

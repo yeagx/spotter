@@ -11,6 +11,7 @@ import { Logo } from '@/components/Logo';
 import { PressableScale } from '@/components/PressableScale';
 import { Screen } from '@/components/Screen';
 import { SlantBar } from '@/components/Slant';
+import { onDataChanged } from '@/db/changes';
 import { getSplit, type Split, type SplitDay } from '@/db/plan';
 import type { Weekday } from '@/db/types';
 import {
@@ -34,6 +35,9 @@ const TAB_EDGES = ['top', 'right', 'left'] as const;
 // The recap for last month is offered on Today for the first week of a new month.
 const RECAP_NUDGE_DAYS = 7;
 
+// Changes come in bursts; reload once they settle.
+const RELOAD_QUIET_MS = 250;
+
 type TodayData = {
   split: Split | null;
   open: Session | null;
@@ -56,7 +60,7 @@ export default function TodayScreen() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      (async () => {
+      const load = async () => {
         const split = await getSplit(db);
         const open = await getOpenSession(db);
         const week = await finishedSessionsBetween(db, startOfWeek(), Date.now() + 1);
@@ -86,9 +90,18 @@ export default function TodayScreen() {
           // Saturday's card. `week` is oldest first, so the last one on a day wins.
           cards: new Map(week.map((s) => [weekdayOf(s.startedAt), s.id])),
         });
-      })();
+      };
+      load();
+      // A session started, moved or finished on the watch shows up with Today on screen.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const off = onDataChanged(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => load().catch(() => {}), RELOAD_QUIET_MS);
+      });
       return () => {
         active = false;
+        clearTimeout(timer);
+        off();
       };
     }, [db]),
   );

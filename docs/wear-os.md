@@ -107,6 +107,25 @@ The watch keeps an **outbox** of operations. Each sync sends the unsent ones as 
 }
 ```
 
+## 3b. Live state (both ways)
+
+While a session is open, the device running it sends where it is on every change, as one
+small DataItem that's replaced each time: `/spotter/live/phone` and `/spotter/live/watch`.
+The other device shows that moment (the set, the rest counting down) and "Continue here"
+carries on from it.
+
+- **Phone → watch:** `{ v, at, open, owner }`. `open` is the snapshot's `open` plus `ui`:
+  `{ item, restEndsAt, restTotal, restNote, into, lifts }` (the exercise on screen, the
+  rest, what it hands over to, numbers on unticked rows). `open` is null once it ends;
+  `owner` is the last takeover, so a watch still running it knows the phone took it.
+  The watch uses whichever of this and the snapshot has the newer `at`.
+- **Watch → phone:** `{ type: "live", at, session, since, item, restEndsAt, restTotal,
+  restNote, into, lifts, line, done, total }`, filed in meta `workout_ui`. Deleted when the
+  session leaves the watch. Sets still travel as ops (section 3), which are never lost.
+- Only the owner sends, so the two can't echo each other.
+- On opening, the phone also collects anything still waiting in the Data Layer: Android
+  won't start the listener of an app it has force-stopped.
+
 ## 4. Handoff rules
 
 1. **One owner.** Each open session has an owner (`phone` or `watch`) and the time it took
@@ -122,6 +141,9 @@ The watch keeps an **outbox** of operations. Each sync sends the unsent ones as 
 4. **The later takeover wins** (`since`). Neither device ever waits for the other, so
    taking over always works offline. A takeover is stamped at least 1 ms after the one it
    replaces, so two clocks a few seconds apart can't bounce a session back.
+   The session carries on from the same moment: same exercise, the rest with the same time
+   left, numbers not ticked yet, the heart rate so far. A set ticked just before a
+   takeover that lands just after it is merged into the workout on screen.
 5. **Both logged while apart.** Sets merge by their unique id: the same id is the same
    set (the newer `at` wins), so nothing duplicates. Two *different* sets in the same slot
    (same session, exercise and set number) are both real: the later one moves to the next
@@ -215,4 +237,8 @@ release phone app.
       phone with the same sets, best lifts and new bests, the month recap, widgets; a backup includes it.
 - [ ] Start on the phone, then Continue here on the watch: the phone shows "On your watch".
       Continue here on the phone: the watch says "Continued on your phone." No set appears twice.
+- [ ] Mid-rest, Continue here both ways: the countdown carries on, only the device that has the
+      session buzzes, and the exercise and typed numbers are the same.
+- [ ] While the watch runs it, the phone's Resume bar and "On your watch" follow its set and rest;
+      Today shows Resume by itself when a session starts on the watch.
 - [ ] Profile → Watch → Save to Health Connect on: the watch session and its heart rate are in Health Connect.

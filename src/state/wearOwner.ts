@@ -18,6 +18,19 @@ export function onOwner(listener: (o: Owner) => void): () => void {
   return () => listeners.delete(listener);
 }
 
+// Sets the watch logged arriving for a session the phone has since taken over (the last
+// one before "Continue here", say): the workout on screen reloads to include them.
+const mergeListeners = new Set<(sessions: string[]) => void>();
+
+export function emitMerged(sessions: string[]) {
+  for (const l of mergeListeners) l(sessions);
+}
+
+export function onMerged(listener: (sessions: string[]) => void): () => void {
+  mergeListeners.add(listener);
+  return () => mergeListeners.delete(listener);
+}
+
 // 'watch' while the watch owns this session, else 'phone'. Undefined until known.
 export function useSessionDevice(db: SQLiteDatabase, sessionId: string | null | undefined) {
   const [device, setDevice] = useState<'phone' | 'watch' | undefined>(undefined);

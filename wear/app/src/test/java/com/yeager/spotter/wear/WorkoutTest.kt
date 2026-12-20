@@ -77,6 +77,64 @@ class WorkoutTest {
     assertEquals(10, a.ownerSince)
   }
 
+  private fun openAt(ui: OpenUi?, sets: List<LoggedSet> = emptyList()) = OpenSession(
+    id = "s1", dayId = "d1", startedAt = 0, ownerDevice = "phone", ownerSince = 0,
+    sets = sets, counts = emptyMap(), swaps = emptyMap(), order = emptyList(), ui = ui,
+  )
+
+  @Test fun resumeCarriesTheRestOn() {
+    val ui = OpenUi("i1", 5_000, 90_000, "Up next: Plank.", "i2", mapOf("i1" to listOf(null, Lift(kg = 82.5, reps = 6))))
+    val s = snap()
+    val resting = Workout.resume(openAt(ui), s.days[0], s, since = 9_000, now = 1_000)
+    assertEquals(5_000L, resting.restEndsAt)
+    assertEquals(90_000L, resting.restTotal)
+    assertEquals("Up next: Plank.", resting.restNote)
+    assertEquals(0, resting.index)
+    assertEquals(1, resting.restingInto)
+    assertEquals(9_000L, resting.ownerSince)
+    // Numbers typed on the phone come along; the rest is pre-filled as usual.
+    assertEquals(Lift(kg = 82.5, reps = 6), resting.blocks[0].rows[1].lift)
+    assertEquals(80.0, resting.blocks[0].rows[0].lift.kg, 1e-9)
+
+    // The rest ran out on the way: straight to the exercise it was handing over to.
+    val over = Workout.resume(openAt(ui), s.days[0], s, since = 9_000, now = 6_000)
+    assertNull(over.restEndsAt)
+    assertNull(over.restingInto)
+    assertEquals(1, over.index)
+  }
+
+  @Test fun aSetTickedJustBeforeTakingOverStillArrives() {
+    val s = snap()
+    val a = Workout.resume(openAt(null), s.days[0], s, 1)
+    val late = LoggedSet("x", "squat", 0, Lift(kg = 80.0, reps = 8), 5)
+    val merged = Workout.mergeSets(a, openAt(null, listOf(late)))
+    assertEquals("x", merged.blocks[0].rows[0].logId)
+    // Again changes nothing, and neither does one unticked here.
+    assertEquals(merged, Workout.mergeSets(merged, openAt(null, listOf(late))))
+    val unticked = a.copy(removed = setOf("x"))
+    assertEquals(unticked, Workout.mergeSets(unticked, openAt(null, listOf(late))))
+    // A slot ticked on both: this one keeps it; the other comes back renumbered.
+    val other = late.copy(id = "y")
+    assertEquals("x", Workout.mergeSets(merged, openAt(null, listOf(late, other))).blocks[0].rows[0].logId)
+    val moved = Workout.mergeSets(merged, openAt(null, listOf(late, other.copy(i = 3))))
+    assertEquals(listOf("x", null, null, "y"), moved.blocks[0].rows.map { it.logId })
+  }
+
+  @Test fun phoneLiveParses() {
+    val live = PhoneLive.parse(
+      """{"v":1,"at":9,"open":{"id":"s1","dayId":"d1","startedAt":3,"owner":{"device":"phone","since":3},
+        "sets":[],"counts":{},"swaps":{},"order":[],
+        "ui":{"item":"i1","restEndsAt":50,"restTotal":90,"restNote":"n","into":null,"lifts":{"i1":[null,{"kg":60,"reps":8,"sec":0,"m":0}]}}},
+        "owner":{"session":"s1","device":"phone","since":3}}""",
+    )
+    assertEquals(50L, live.open!!.ui!!.restEndsAt)
+    assertNull(live.open!!.ui!!.into)
+    assertEquals(listOf(null, Lift(kg = 60.0, reps = 8)), live.open!!.ui!!.lifts["i1"])
+    val over = PhoneLive.parse("""{"v":1,"at":10,"open":null,"owner":{"session":"s1","device":"phone","since":4}}""")
+    assertNull(over.open)
+    assertEquals("s1", over.ownerSession)
+  }
+
   @Test fun nextSetWrapsRound() {
     val s = snap()
     var a = Workout.start(s.days[0], s, "s1", 0)
@@ -105,7 +163,7 @@ class WorkoutTest {
 
   @Test fun activeRoundTrips() {
     val s = snap()
-    val a = Workout.start(s.days[0], s, "s1", 7).copy(restEndsAt = 99, restingInto = 1)
+    val a = Workout.start(s.days[0], s, "s1", 7).copy(restEndsAt = 99, restingInto = 1, removed = setOf("z"))
     assertEquals(a, Active.of(org.json.JSONObject(a.toJson().toString())))
   }
 }

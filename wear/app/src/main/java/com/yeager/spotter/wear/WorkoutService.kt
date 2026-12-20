@@ -76,9 +76,7 @@ class WorkoutService : LifecycleService() {
     if (a == null) return "Session"
     val rest = a.restEndsAt
     if (rest != null && rest > System.currentTimeMillis()) return a.restNote.ifEmpty { "Rest" }
-    val next = Workout.nextSet(a.blocks, a.index) ?: return "Every set ticked"
-    val b = a.blocks[next.first]
-    return "${b.ex.name} · set ${next.second + 1} of ${b.rows.size}"
+    return Workout.line(a)
   }
 
   private fun notification(a: Active?): NotificationCompat.Builder {

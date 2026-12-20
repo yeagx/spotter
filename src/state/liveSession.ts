@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 import { getMeta, setMeta } from '@/db/meta';
 import { getDay } from '@/db/plan';
-import { getOpenSession } from '@/db/sessions';
+import { getOpenSession, type Lift } from '@/db/sessions';
 import type { LiveAction } from '@/lib/liveWorkout';
 
 // The session that's open, for the Resume bar on every screen. A workout can be left
@@ -19,6 +19,8 @@ export type Live = {
   dayName: string;
   startedAt: number;
   restEndsAt: number | null;
+  line?: string; // what's next ("Leg Press · set 2 of 3"), while the watch runs it
+  sets?: string; // "5 of 12 sets", the same
 };
 
 // Unticked numbers typed into a row, by exercise (day_exercise id) and set index.
@@ -32,6 +34,16 @@ export type WorkoutUi = {
   restingInto: number | null;
   restNote: string;
   drafts: Record<string, (DraftRow | null)[]>;
+  // The same moment in terms the watch shares (docs/wear-os.md, "Live state"), so a
+  // session moves between the two mid-rest: exercises by day_exercise id instead of
+  // position, and unticked numbers as stored (kg, seconds, meters) instead of as typed.
+  itemId?: string | null;
+  intoId?: string | null;
+  lifts?: Record<string, (Lift | null)[]>;
+  // Only when the watch wrote this.
+  watchAt?: number;
+  line?: string;
+  sets?: string;
 };
 
 const UI_KEY = 'workout_ui';
@@ -90,6 +102,8 @@ export async function loadLive(db: SQLiteDatabase): Promise<void> {
     dayName: day.name,
     startedAt: session.startedAt,
     restEndsAt: ui?.restEndsAt && ui.restEndsAt > Date.now() ? ui.restEndsAt : null,
+    line: ui?.line,
+    sets: ui?.sets,
   });
 }
 

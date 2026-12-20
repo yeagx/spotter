@@ -21,7 +21,7 @@ export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
   const db = useSQLiteContext();
   const live = useLive();
   const workoutOpen = useWorkoutOpen();
-  // A session running on the watch says so instead of counting here.
+  // A session running on the watch says so, with the watch's own rest.
   const onWatch = useSessionDevice(db, wearSupported ? live?.id : null) === 'watch';
   const [now, setNow] = useState(Date.now());
   const shown = Boolean(live && !workoutOpen);
@@ -33,7 +33,8 @@ export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
   }, [shown]);
 
   if (!live || !shown) return null;
-  const resting = !onWatch && live.restEndsAt !== null && live.restEndsAt > now;
+  const resting = live.restEndsAt !== null && live.restEndsAt > now;
+  const rest = resting ? `rest ${formatClock(live.restEndsAt! - now)}` : null;
 
   return (
     <Animated.View entering={rise()} style={style}>
@@ -52,11 +53,7 @@ export function ResumeBar({ style }: { style?: StyleProp<ViewStyle> }) {
             {live.dayName}
           </Text>
           <Text style={[styles.clock, resting && styles.rest]} numberOfLines={1}>
-            {onWatch
-              ? 'on your watch'
-              : resting
-                ? `rest ${formatClock(live.restEndsAt! - now)}`
-                : formatClock(now - live.startedAt)}
+            {onWatch ? `on your watch${rest ? ` · ${rest}` : ''}` : (rest ?? formatClock(now - live.startedAt))}
           </Text>
         </View>
         <Text style={styles.resume}>Resume</Text>

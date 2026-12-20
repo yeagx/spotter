@@ -14,6 +14,10 @@ import java.lang.ref.WeakReference
 // - putSnapshot: the plan, history the watch pre-fills from, and any open session, as
 //   one DataItem at /spotter/snapshot. The Data Layer keeps it and hands it to the watch
 //   whenever the two connect, so the watch always has the latest even if it was away.
+// - putLive: the open session, this moment of it (sets, the exercise on screen, the
+//   rest). Small and sent on every change, so the watch shows the same moment.
+// - collect: files anything from the watch that's waiting in the Data Layer, for when
+//   Android didn't start the listener (it won't wake a force-stopped app).
 // - takeInbox / ackInbox: batches the watch sent (SpotterWearListenerService files them).
 // - sendMessage: quick, only-now messages (a takeover) to watches that are connected.
 // - getWatches: which watches are paired, connected, and have Spotter.
@@ -40,6 +44,19 @@ class SpotterWearModule : Module() {
         .addOnSuccessListener { promise.resolve(true) }
         .addOnFailureListener { promise.reject("ERR_WEAR", it.message, it) }
     }
+
+    AsyncFunction("putLive") { json: String, promise: Promise ->
+      val request = PutDataMapRequest.create(SpotterWearListenerService.PATH_LIVE_PHONE).apply {
+        dataMap.putByteArray(SpotterWearListenerService.KEY_BYTES, json.toByteArray(Charsets.UTF_8))
+        dataMap.putLong("at", System.currentTimeMillis())
+      }.asPutDataRequest().setUrgent()
+      Wearable.getDataClient(context).putDataItem(request)
+        .addOnSuccessListener { promise.resolve(true) }
+        .addOnFailureListener { promise.reject("ERR_WEAR", it.message, it) }
+    }
+
+    // Runs on the modules' background thread, so it may wait.
+    AsyncFunction("collect") { WatchMail.collect(context) }
 
     Function("takeInbox") {
       Inbox.list(context).map { (name, json) -> mapOf("name" to name, "json" to json) }

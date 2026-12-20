@@ -9,7 +9,7 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 
 // What the phone sends, delivered even when Spotter isn't open on the watch:
-// the snapshot (plan, history, open session) and takeovers.
+// the snapshot (plan, history, open session), the open session's live state, takeovers.
 class PhoneListenerService : WearableListenerService() {
   override fun onDataChanged(events: DataEventBuffer) {
     Store.init(this)
@@ -17,6 +17,12 @@ class PhoneListenerService : WearableListenerService() {
     for (event in events) {
       if (event.type != DataEvent.TYPE_CHANGED) continue
       val item = event.dataItem
+      if (item.uri.path == Sync.PATH_LIVE_PHONE) {
+        runCatching {
+          DataMapItem.fromDataItem(item).dataMap.getByteArray("bytes")?.let { Store.onLive(it.toString(Charsets.UTF_8)) }
+        }
+        continue
+      }
       if (item.uri.path != Sync.PATH_SNAPSHOT) continue
       runCatching {
         val asset = DataMapItem.fromDataItem(item).dataMap.getAsset("json") ?: return@runCatching

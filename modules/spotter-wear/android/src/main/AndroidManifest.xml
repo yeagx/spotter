@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application>
     <!-- Hears from the Spotter watch app even with Spotter closed: sets logged on the
-         watch (DataItems under /spotter/ops) and takeovers (messages). Google Play
+         watch (DataItems under /spotter/ops), where its workout is right now
+         (/spotter/live/watch) and takeovers (messages). Google Play
          services only delivers these between apps with the same package and signing key. -->
     <service
       android:name="expo.modules.spotterwear.SpotterWearListenerService"
@@ -9,6 +10,10 @@
       <intent-filter>
         <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
         <data android:scheme="wear" android:host="*" android:pathPrefix="/spotter/ops" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+        <data android:scheme="wear" android:host="*" android:path="/spotter/live/watch" />
       </intent-filter>
       <intent-filter>
         <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />

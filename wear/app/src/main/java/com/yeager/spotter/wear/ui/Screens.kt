@@ -123,6 +123,14 @@ private fun TodayScreen(nav: NavHostController, askPermissions: (() -> Unit) -> 
   val active by Store.active.collectAsStateWithLifecycle()
   val notice by Store.notice.collectAsStateWithLifecycle()
   val state = rememberScalingLazyListState()
+  // The session on the phone as it would open here, to say where it is.
+  val there = remember(snap, active) {
+    val s = snap
+    val open = s?.let { Store.openElsewhere(it) }
+    val day = open?.let { o -> s.days.firstOrNull { it.id == o.dayId } }
+    if (s == null || open == null || day == null) null
+    else Workout.resume(open, day, s, open.ownerSince, System.currentTimeMillis())
+  }
 
   ScalingLazyColumn(
     state = state,
@@ -149,8 +157,6 @@ private fun TodayScreen(nav: NavHostController, askPermissions: (() -> Unit) -> 
         item { Line("Open Spotter on your phone once, with your watch nearby.", T.body, lines = 4) }
       }
       else -> {
-        val open = s.open?.takeIf { it.ownerDevice == "phone" }
-        val openDay = open?.let { o -> s.days.firstOrNull { it.id == o.dayId } }
         val weekday = Workout.today()
         val today = s.days.firstOrNull { it.weekday == weekday && it.items.isNotEmpty() }
         val doneToday = Store.doneToday(s)
@@ -162,10 +168,10 @@ private fun TodayScreen(nav: NavHostController, askPermissions: (() -> Unit) -> 
             nav.navigate(R_.INTRO)
           }
         }
-        if (open != null && openDay != null) {
+        if (there != null) {
           item { Line("ON YOUR PHONE", T.label) }
-          item { Line(openDay.name, T.title, lines = 2) }
-          item { Line("${open.sets.size} sets done there", T.caption) }
+          item { Line(there.dayName, T.title, lines = 2) }
+          item { PhoneMoment(there) }
           item {
             Pill("Continue here", {
               askPermissions {
@@ -196,11 +202,24 @@ private fun TodayScreen(nav: NavHostController, askPermissions: (() -> Unit) -> 
             .firstNotNullOfOrNull { w -> s.days.firstOrNull { it.weekday == w && it.items.isNotEmpty() } }
           if (next != null) item { Line("Next: ${next.name}, ${Workout.weekdayName(next.weekday ?: 1)}", T.caption, lines = 2) }
         }
-        if (s.days.any { it.items.isNotEmpty() }) {
+        // One session at a time: with one open on the phone, carry that on or end it first.
+        if (there == null && s.days.any { it.items.isNotEmpty() }) {
           item { Pill("Another day", { nav.navigate(R_.DAYS) }) }
         }
       }
     }
+  }
+}
+
+// Where the phone's workout is right now: its rest counting down, or the set it's on.
+@Composable
+private fun PhoneMoment(a: Active) {
+  val now = ticker(500)
+  val rest = a.restEndsAt?.takeIf { it > now }
+  Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    if (rest != null) Line("rest ${Workout.clock(rest - now)}", T.numeralS, color = C.redText)
+    Line(Workout.line(a), T.caption, lines = 2)
+    Line("${a.setsDone} of ${a.blocks.sumOf { it.rows.size }} sets", T.caption)
   }
 }
 

@@ -168,31 +168,78 @@ object Workout {
   )
 
   // The phone's open session, carried on here: its ticked sets, added or removed sets,
-  // swaps and order, as the phone's workout screen would rebuild them.
-  fun resume(open: OpenSession, day: Day, snap: Snapshot, now: Long): Active {
+  // swaps and order, as the phone's workout screen would rebuild them, then the moment it
+  // was at: the exercise on screen, the rest still running, numbers not ticked yet.
+  // `since` is when the watch took it over; `now` is the clock.
+  fun resume(open: OpenSession, day: Day, snap: Snapshot, since: Long, now: Long = since): Active {
+    val ui = open.ui
     var blocks = day.items.map { item ->
       val exId = open.swaps[item.id] ?: item.ex
       val mine = open.sets.filter { it.ex == exId }
       val count = maxOf(1, open.counts[item.id] ?: item.sets, (mine.maxOfOrNull { it.i } ?: -1) + 1)
       val b = block(item, exerciseOf(exId, snap), item.ex, snap, count)
+      val typed = ui?.lifts?.get(item.id)
       b.copy(rows = b.rows.mapIndexed { i, row ->
-        mine.firstOrNull { it.i == i }?.let { Row(it.lift, it.id, it.doneAt) } ?: row
+        mine.firstOrNull { it.i == i }?.let { Row(it.lift, it.id, it.doneAt) }
+          ?: typed?.getOrNull(i)?.let { Row(it) }
+          ?: row
       })
     }
     if (open.order.isNotEmpty()) {
       val at = open.order.withIndex().associate { (i, id) -> id to i }
       blocks = blocks.withIndex().sortedBy { (i, b) -> at[b.itemId] ?: (open.order.size + i) }.map { it.value }
     }
+    fun place(id: String?) = blocks.indexOfFirst { it.itemId == id }.takeIf { it >= 0 }
     val first = blocks.indexOfFirst { !it.done }
+    val rest = ui?.restEndsAt?.takeIf { it > now }
+    val into = place(ui?.into)
+    val here = place(ui?.item) ?: if (first == -1) max(0, blocks.size - 1) else first
     return Active(
       id = open.id,
       dayId = open.dayId,
       dayName = day.name,
       startedAt = open.startedAt,
-      ownerSince = now,
+      ownerSince = since,
       blocks = blocks,
-      index = if (first == -1) max(0, blocks.size - 1) else first,
+      // A rest that ran out on the way has handed over to the next exercise.
+      index = if (rest == null && into != null) into else here,
+      restEndsAt = rest,
+      restTotal = if (rest != null) ui?.restTotal ?: 0L else 0L,
+      restNote = if (rest != null) ui?.restNote ?: "" else "",
+      restingInto = if (rest != null) into else null,
     )
+  }
+
+  // Sets the phone logged that this session hasn't got: one ticked there in the moment
+  // before "Continue here" can land just after it. A slot already ticked here is left
+  // alone: the phone gives one of the two the next free number and says so next time.
+  fun mergeSets(a: Active, open: OpenSession): Active {
+    val known = a.blocks.flatMap { b -> b.rows.mapNotNull { it.logId } }.toSet()
+    var blocks = a.blocks
+    for (s in open.sets.sortedBy { it.i }) {
+      if (s.id in known || s.id in a.removed) continue
+      val bi = blocks.indexOfFirst { it.ex.id == s.ex }
+      if (bi == -1) continue
+      val rows = blocks[bi].rows.toMutableList()
+      while (rows.size <= s.i) rows += Row(rows.last().lift)
+      if (rows[s.i].done) continue
+      rows[s.i] = Row(s.lift, s.id, s.doneAt)
+      blocks = blocks.toMutableList().also { it[bi] = it[bi].copy(rows = rows) }
+    }
+    return if (blocks === a.blocks) a else a.copy(blocks = blocks)
+  }
+
+  // "Leg Press · set 2 of 3": what's next, for a glance (the phone, the watch face).
+  fun line(a: Active): String {
+    val (bi, ri) = nextSet(a.blocks, a.restingInto ?: a.index) ?: return "Every set ticked"
+    val b = a.blocks[bi]
+    return "${b.ex.name} · set ${ri + 1} of ${b.rows.size}"
+  }
+
+  // Exercises whose best set today beats every earlier session, as the phone counts them.
+  fun bests(a: Active): Int = a.blocks.count { b ->
+    val top = top(b.rows.filter { it.done }.map { it.lift }, b.ex.tracking)
+    b.best != null && top != null && beats(top, b.best, b.ex.tracking)
   }
 
   // The set to do next: the open exercise's first unticked set, or the next open

@@ -66,19 +66,20 @@ import { openSwap } from '@/lib/swapPicker';
 import { formatLift, type UnitsView } from '@/lib/tracking';
 import { formatNumber, parseDecimal, parseWhole } from '@/lib/units';
 import { useContentColumn } from '@/hooks/useContentColumn';
-import { takeOverOnPhone, wearSupported } from '@/lib/wear';
+import { pushLive, takeOverOnPhone, wearSupported } from '@/lib/wear';
 import { onDataChanged } from '@/db/changes';
 import {
+  loadLive,
   loadWorkoutUi,
-  patchLive,
   saveWorkoutUi,
   setLive,
   setWorkoutOpen,
   takePendingLiveAction,
+  useLive,
   type DraftRow,
 } from '@/state/liveSession';
 import { useProfile, useUnits } from '@/state/profile';
-import { useSessionDevice } from '@/state/wearOwner';
+import { onMerged, useSessionDevice } from '@/state/wearOwner';
 import { colors, layout, motion, radius, size, space, type } from '@/theme';
 
 // One set row. The fields hold what's on screen (in the user's units) so typing is
@@ -219,28 +220,42 @@ export default function WorkoutRoute() {
     if (was.current === 'watch' && device === 'phone') setRound((r) => r + 1);
     was.current = device;
   }, [device]);
+  // A set ticked on the watch just before "Continue here" can land just after it: load
+  // again so it's on screen, not ticked twice.
+  useEffect(
+    () => onMerged((ids) => was.current === 'phone' && ids.includes(id) && setRound((r) => r + 1)),
+    [id],
+  );
   if (device === undefined) return <View style={styles.root} />;
   if (device === 'watch') return <OnWatch id={id} />;
   return <WorkoutScreen key={round} />;
 }
 
-// The watch has this session. Sets ticked on it arrive here when the two are close, and
-// all at once when they meet again.
+// The watch has this session. While the two are close this follows it live: the set it's
+// on, its rest counting down, its sets as they're ticked. "Continue here" picks up from
+// exactly there, mid-rest included. Apart, it shows the last it heard.
 function OnWatch({ id }: { id: string }) {
   const db = useSQLiteContext();
   const { isWide } = useContentColumn();
   const [dayName, setDayName] = useState('');
   const [sets, setSets] = useState(0);
   const [busy, setBusy] = useState(false);
+  const live = useLive();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(t);
+  }, []);
 
-  // The phone stops counting its own rest and takes its lock-screen card down.
+  // The rest is the watch's to call now: the phone takes back its own alert and its
+  // lock-screen card.
   useEffect(() => {
     cancelRestEnd();
     clearLiveWorkout();
-    patchLive({ restEndsAt: null });
+    loadLive(db).catch(() => {});
     setWorkoutOpen(true);
     return () => setWorkoutOpen(false);
-  }, []);
+  }, [db]);
 
   useEffect(() => {
     const load = async () => {
@@ -273,6 +288,9 @@ function OnWatch({ id }: { id: string }) {
     }
   };
 
+  const mine = live?.id === id ? live : null;
+  const rest = mine?.restEndsAt && mine.restEndsAt > now ? mine.restEndsAt - now : null;
+
   return (
     <SafeAreaView style={styles.root}>
       <View style={[styles.column, isWide && styles.columnWide]}>
@@ -287,10 +305,17 @@ function OnWatch({ id }: { id: string }) {
           </PressableScale>
         </View>
         <View style={styles.rest}>
-          <Text style={styles.label}>On your watch</Text>
-          <Text style={styles.restNext}>{dayName}</Text>
+          <Text style={styles.label}>{rest !== null ? 'On your watch · rest' : 'On your watch'}</Text>
+          {rest !== null && (
+            <Text style={styles.restClock} numberOfLines={1} adjustsFontSizeToFit accessibilityRole="timer">
+              {formatClock(rest)}
+            </Text>
+          )}
+          <Text style={styles.restNext}>{mine?.line || dayName}</Text>
           <Text style={[styles.meta, styles.centered]}>
-            {sets === 1 ? '1 set here so far.' : `${sets} sets here so far.`} The rest arrive when your watch is near.
+            {mine?.sets
+              ? `${mine.line ? `${dayName} · ` : ''}${mine.sets}`
+              : `${sets === 1 ? '1 set here so far.' : `${sets} sets here so far.`} The rest arrive when your watch is near.`}
           </Text>
         </View>
         <PinnedFooter>
@@ -368,7 +393,14 @@ function WorkoutScreen() {
           const log = mine.find((l) => l.setIndex === i);
           if (log) return toRow(log, item.exercise.tracking, units, log.id);
           const draft = ui?.drafts[item.id]?.[i];
-          return draft ? { ...draft, logId: null } : prefillRow(i, last, item, units);
+          if (draft) return { ...draft, logId: null };
+          // Numbers dialed in on the watch. No weight there is a blank field here.
+          const lift = ui?.lifts?.[item.id]?.[i];
+          if (lift) {
+            const row = toRow(lift, item.exercise.tracking, units);
+            return lift.kg === 0 ? { ...row, kg: '' } : row;
+          }
+          return prefillRow(i, last, item, units);
         });
         built.push({
           item,
@@ -388,15 +420,20 @@ function WorkoutScreen() {
       commit(built);
       const firstOpen = built.findIndex((b) => !isDone(b));
       const valid = (i: number | null | undefined): i is number => i != null && i >= 0 && i < built.length;
+      // By id when it's known: the watch may have left it, with its own positions.
+      const placeOf = (itemId: string | null | undefined, i: number | null | undefined) =>
+        itemId ? built.findIndex((b) => b.item.id === itemId) : i;
+      const at = placeOf(ui?.itemId, ui?.index);
+      const into = placeOf(ui?.intoId, ui?.restingInto);
       const stillResting = ui?.restEndsAt != null && ui.restEndsAt > Date.now();
       if (ui && stillResting) {
         restNote.current = ui.restNote;
         setRestEndsAt(ui.restEndsAt);
         setRestTotal(ui.restTotal);
-        if (valid(ui.restingInto)) setRestingInto(ui.restingInto);
+        if (valid(into)) setRestingInto(into);
       }
       // A rest screen whose rest ran out while away has handed over to the next exercise.
-      const back = ui && !stillResting && valid(ui.restingInto) ? ui.restingInto : ui?.index;
+      const back = !stillResting && valid(into) ? into : at;
       setIndex(valid(back) ? back : firstOpen === -1 ? Math.max(0, built.length - 1) : firstOpen);
       setLive({
         id,
@@ -438,14 +475,24 @@ function WorkoutScreen() {
   // leaving (Back, or the chevron) or Android closing the app in the background loses
   // nothing. The rest alert and lock-screen card stay up while away; they go when the
   // session ends.
+  //
+  // The watch gets the same moment (lib/wear), so it can carry on from it: at once for a
+  // set, a rest or another exercise; after a pause while numbers are being typed.
   const ended = useRef(false);
+  const savedMoment = useRef('');
   useEffect(() => {
     if (state !== 'ready' || ended.current) return;
     setLive({ id, dayName: dayName.current, startedAt, restEndsAt });
+    const ticked = blocks.map((b) => `${b.item.id}:${b.item.exercise.id}:${b.rows.map((r) => r.logId ?? '-').join()}`);
+    const moment = JSON.stringify([index, restEndsAt, restingInto, ticked]);
+    const wait = moment === savedMoment.current ? SAVE_UI_MS : 0;
     const t = setTimeout(() => {
       if (ended.current) return;
+      savedMoment.current = moment;
       const drafts: Record<string, (DraftRow | null)[]> = {};
+      const lifts: Record<string, (Lift | null)[]> = {};
       for (const b of blocks) {
+        lifts[b.item.id] = b.rows.map((r) => (r.logId ? null : readRow(r, b.item.exercise.tracking, units)));
         drafts[b.item.id] = b.rows.map((r) =>
           r.logId ? null : { kg: r.kg, reps: r.reps, time: r.time, dist: r.dist },
         );
@@ -458,10 +505,13 @@ function WorkoutScreen() {
         restingInto,
         restNote: restNote.current,
         drafts,
-      });
-    }, SAVE_UI_MS);
+        itemId: blocks[index]?.item.id ?? null,
+        intoId: restingInto === null ? null : (blocks[restingInto]?.item.id ?? null),
+        lifts,
+      }).then(() => pushLive(db));
+    }, wait);
     return () => clearTimeout(t);
-  }, [db, id, state, blocks, index, restEndsAt, restTotal, restingInto, startedAt]);
+  }, [db, id, state, blocks, index, restEndsAt, restTotal, restingInto, startedAt, units]);
 
   // Rest is over: a sound and a tap if you're looking, and if the rest screen is up, on
   // to the next exercise.

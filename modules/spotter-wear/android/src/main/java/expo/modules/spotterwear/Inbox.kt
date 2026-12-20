@@ -12,6 +12,7 @@ import java.io.File
 // batch is never read. A batch is deleted only after it has been merged.
 object Inbox {
   private const val DIR = "wear-inbox"
+  private const val LIVE = "-live.json"
 
   private fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
 
@@ -20,6 +21,17 @@ object Inbox {
     val tmp = File(dir(context), "$name.tmp")
     tmp.writeText(json, Charsets.UTF_8)
     tmp.renameTo(File(dir(context), name))
+  }
+
+  // The watch's live state: each one replaces the last. A new file rather than the same
+  // one rewritten, so acking one that was read can't delete a newer one that wasn't.
+  fun putLive(context: Context, json: String) {
+    val old = dir(context).listFiles { f -> f.name.endsWith(LIVE) }.orEmpty()
+    val name = "${System.currentTimeMillis()}-${json.hashCode().toUInt().toString(16)}$LIVE"
+    val tmp = File(dir(context), "$name.tmp")
+    tmp.writeText(json, Charsets.UTF_8)
+    if (!tmp.renameTo(File(dir(context), name))) return
+    for (f in old) if (f.name != name) f.delete()
   }
 
   // Oldest first, so ops apply in the order the watch made them.
