@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Google Play services reads android_wear_capabilities by name, so the resource shrinker
+     sees no use of it and strips it: the phone then never finds the watch app. The shrinker
+     ignored tools:keep in values/wear.xml; res/raw is where it looks. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@array/android_wear_capabilities" />

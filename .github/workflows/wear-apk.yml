@@ -104,6 +104,16 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
 
+      # Without this resource the phone can't see the watch app, and nothing else fails.
+      - name: Check the phone can find the watch app
+        run: |
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT2" dump resources wear/app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/resources.txt"
+          if ! grep -q "array/android_wear_capabilities" "$RUNNER_TEMP/resources.txt" || ! grep -q "spotter_watch" "$RUNNER_TEMP/resources.txt"; then
+            echo "::error::The spotter_watch capability was stripped from the APK (res/raw/keep.xml)."
+            exit 1
+          fi
+
       - name: Name the APK
         env:
           APK: ${{ steps.version.outputs.apk }}
